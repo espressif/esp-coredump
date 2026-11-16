@@ -9,7 +9,10 @@ The CPU uses mcause 3 for an ebreak instruction, a hardware breakpoint and a
 watchpoint, so IDF prints "Breakpoint" for all of them.
 """
 
+from __future__ import annotations
+
 from .. import riscv
+from ..report import AnalysisReport, Task
 from .base import Rule, get_fact
 
 # FreeRTOS watches this many bytes at the start of the task stack (port.c)
@@ -80,7 +83,7 @@ class BreakpointKindRule(Rule):
 
         summary = f'This is a watchpoint, not a breakpoint. The {kind} at 0x{pc.value:08x} accessed 0x{mtval.value:08x}.'
         # only a store can trigger the FreeRTOS stack watchpoint
-        task = self._stack_watch_owner(report, mtval.value) if kind == 'store' else None
+        task = stack_watch_task(report, mtval.value) if kind == 'store' else None
         if task is None:
             return [self.found(summary, evidence, value='watchpoint')]
         evidence.append(task.id)
@@ -94,13 +97,13 @@ class BreakpointKindRule(Rule):
             )
         ]
 
-    @staticmethod
-    def _stack_watch_owner(report, addr):
-        """The crashed task, when addr is in the watched area at the start of its stack."""
-        # only the running task has the watchpoint, so another task's stack means nothing
-        task = report.crashed_task()
-        if task is None or task.stack.start is None:
-            return None
-        # FreeRTOS rounds the watched address up to STACK_WATCH_AREA_SIZE
-        watch = (task.stack.start + STACK_WATCH_AREA_SIZE - 1) & ~(STACK_WATCH_AREA_SIZE - 1)
-        return task if watch <= addr < watch + STACK_WATCH_AREA_SIZE else None
+
+def stack_watch_task(report: AnalysisReport, addr: int) -> Task | None:
+    """The crashed task, when addr is in the watched area at the start of its stack."""
+    # only the running task has the watchpoint, so another task's stack means nothing
+    task = report.crashed_task()
+    if task is None or task.stack.start is None:
+        return None
+    # FreeRTOS rounds the watched address up to STACK_WATCH_AREA_SIZE
+    watch = (task.stack.start + STACK_WATCH_AREA_SIZE - 1) & ~(STACK_WATCH_AREA_SIZE - 1)
+    return task if watch <= addr < watch + STACK_WATCH_AREA_SIZE else None

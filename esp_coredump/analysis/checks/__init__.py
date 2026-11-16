@@ -20,11 +20,13 @@ from .context import ContextQualityRule
 from .faulting_access import FaultingAccessRule
 from .indirect_call import IndirectCallRule
 from .riscv_target import InvalidInstructionTargetRule
+from .stack import StackOverflowRule
 from .watchdog import InterruptWatchdogRule
 
 RULES: list[Rule] = [
     CrashCategoryRule(),
     BreakpointKindRule(),
+    StackOverflowRule(),
     InterruptWatchdogRule(),
     CacheErrorRule(),
     AddressClassRule(),
