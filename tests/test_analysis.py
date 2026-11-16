@@ -21,7 +21,6 @@ from analysis_helpers import (
     ANALYSIS_CASES,
     ESP_PROG_DIR,
     TARGET,
-    TEST_DIR_ABS_PATH,
     analysis_args,
     analysis_paths,
     analyze_argv,
@@ -98,6 +97,14 @@ def test_report_matches_the_schema(tmp_path, case):
     for key in ('tasks', 'memory_areas', 'facts', 'warnings'):
         defined.update(item['id'] for item in report[key])
     defined.update(frame['id'] for task in report['tasks'] for frame in task['frames'])
+    for core in report.get('trace', {}).get('cores', []):
+        defined.add(core['id'])
+        defined.update(step['id'] for step in core.get('origin', []) + core.get('stack', []))
+        entries = list(core.get('history', []))
+        while entries:
+            entry = entries.pop()
+            defined.add(entry['id'])
+            entries.extend(entry.get('body', []))
     for check in report['checks']:
         assert not set(check['evidence_ids']) - defined, check['id']
 
@@ -911,15 +918,11 @@ def test_coredump_analyze_method_is_the_public_entry_point(tmp_path, capsys, mon
     Without this method an integration would have to import esp_coredump.analysis itself.
     """
     json_path = tmp_path / 'report.json'
-    coredump = CoreDump(
-        chip=TARGET,
-        core=os.path.join(TEST_DIR_ABS_PATH, TARGET, 'coredump_null_write.b64'),
-        core_format='b64',
-        prog=os.path.join(ESP_PROG_DIR, f'{TARGET}_null_write.elf'),
-    )
+    core, prog, _ = analysis_paths('null_write')
+    coredump = CoreDump(chip=TARGET, core=core, core_format='b64', prog=prog)
     monkeypatch.setenv(NO_SOURCE_ENV, '1')
     coredump.analyze(json_path=str(json_path))
     assert 'Crash:' in capsys.readouterr().out
     report = json.loads(json_path.read_text())
-    assert report['report_version'] == '1.0'
+    assert report['report_version'] == '1.1'
     jsonschema.validate(report, json.loads(open(SCHEMA_PATH).read()))

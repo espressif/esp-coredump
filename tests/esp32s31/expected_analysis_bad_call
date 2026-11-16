@@ -1,0 +1,58 @@
+
+Crash: Instruction access fault (instruction fetch)
+  core 0, task 'main' (task:0), PC 0x00000004, bad address 0x00000004
+  stack ok (SP uses 176 of 4084 bytes)
+  in 0x00000004
+Called from:
+  bad_call() at main/test_core_dump.c:82
+Called from, as the hardware trace shows:
+  crash_by_boot_count() at main/test_core_dump.c:98
+  app_main() at main/test_core_dump.c:132
+  ... older callers are not in the trace
+Disassembly around 0x4000e9d0 (the call that ends at the return address):
+  Dump of assembler code for function bad_call:
+     0x4000e9c8 <+0>:  cm.push  {ra},-32
+     0x4000e9ca <+2>:  li  a5,4
+     0x4000e9cc <+4>:  sw  a5,12(sp)
+     0x4000e9ce <+6>:  lw  a5,12(sp)
+     0x4000e9d0 <+8>:  jalr  a5
+     0x4000e9d2 <+10>:  cm.pop  {ra},32
+     0x4000e9d4 <+12>:  ret
+Execution before the crash (hardware trace, core 0, 5,924 instructions without loss):
+  ... 585 earlier steps
+            <- _interrupt_handler() at components/riscv/vectors.S:619
+          ~> task switch to vPortClearInterruptMaskFromISR() at components/freertos/FreeRTOS-Kernel/portable/riscv/port.c:528 (the trap handler ran the scheduler and resumed another task at the interrupted instruction)
+        <- prvAddNewTaskToReadyList() at components/freertos/FreeRTOS-Kernel/tasks.c:1337
+      <- xTaskCreateStaticPinnedToCore() at components/freertos/esp_additions/freertos_tasks_c_additions.h:363
+    <- create_task_use_cap() at main/test_core_dump.c:30
+  <- app_main() at main/test_core_dump.c:132
+  -> crash_by_boot_count() from main/test_core_dump.c:132
+    -> esp_reset_reason() from main/test_core_dump.c:90, returned
+    -> bad_call() from main/test_core_dump.c:98
+      -> 0x00000004 from main/test_core_dump.c:82
+        !! Instruction access fault in 0x00000004
+  the trace of core 1 ends in esp_cpu_wait_for_intr() at components/esp_hw_support/cpu.c:64, not aligned in time with core 0
+Findings:
+  [confirmed] The PC 0x00000004 is near zero. The hardware trace shows that the code sets it as a
+              constant, by li a5,4 at 0x4000e9ca in bad_call() (main/test_core_dump.c:81).
+  [confirmed] The CPU tried to run code at 0x00000004, which is near zero, so this code address is
+              not valid. The next frame is bad_call() (main/test_core_dump.c:82). The hardware trace
+              shows where the bad address came from.
+  [confirmed] A corrupted function pointer was called. The jalr a5 at 0x4000e9d0 in bad_call()
+              (main/test_core_dump.c:82) jumps through a5, which holds 0x00000004, the address the
+              CPU faulted on. The hardware trace shows this jalr as the last instruction before the
+              fault. It also shows where a5 got this value.
+  [confirmed] The hardware trace shows that a5 = 0x00000004 was loaded by lw a5,12(sp) at 0x4000e9ce
+              in bad_call() (main/test_core_dump.c:82) from 0x2f01690c, on the stack of task 'main',
+              where sw a5,12(sp) at 0x4000e9cc (main/test_core_dump.c:81) stored it. It also shows
+              that a5 = 0x00000004 was set by li a5,4 at 0x4000e9ca in bad_call()
+              (main/test_core_dump.c:81).
+  [confirmed] After frame 1, bad_call() (main/test_core_dump.c:82), the backtrace from the core dump
+              goes on to frame 2 at 0x203a2964, which is in no executable section of the app ELF or
+              of esp32s31_rev0_rom.elf, so GDB read a wrong return address there. The hardware trace
+              shows 2 older callers that had not returned at the fault, crash_by_boot_count()
+              (main/test_core_dump.c:98) and app_main() (main/test_core_dump.c:132). It shows each
+              call, and no return from it. Older callers are not in the trace.
+  [confirmed] The hardware trace of core 0 ends in this crash. Its exception has the same mcause,
+              mepc and mtval as the saved exception frame.
+Warnings: none

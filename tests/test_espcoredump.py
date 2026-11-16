@@ -171,7 +171,7 @@ class TestESPCoreDumpDecode:
         assert 'Some values are not in the core dump' in proc.stderr.decode()
 
     @pytest.mark.parametrize('case', ANALYSIS_CASES)
-    def test_coredump_analyze(self, coverage_run, case):
+    def test_coredump_analyze(self, coverage_run, case, decoder):
         """Same command as for expected_analysis* in README.md"""
         proc = subprocess.run(coverage_run + analysis_args(case), capture_output=True, env=no_source_env())
         assert proc.returncode == 0, proc.stderr.decode()
