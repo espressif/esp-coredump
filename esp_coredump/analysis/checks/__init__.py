@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from ..report import AnalysisReport
 from .address import AddressClassRule
+from .backtrace import TraceBacktraceRule
 from .base import Rule
 from .breakpoint import BreakpointKindRule
 from .cache_error import CacheErrorRule
@@ -19,21 +20,29 @@ from .category import CrashCategoryRule
 from .context import ContextQualityRule
 from .faulting_access import FaultingAccessRule
 from .indirect_call import IndirectCallRule
+from .origin import ValueOriginRule
 from .riscv_target import InvalidInstructionTargetRule
 from .stack import StackOverflowRule
-from .watchdog import InterruptWatchdogRule
+from .trace import TraceAnchorRule, TraceCaptureRule
+from .watchdog import InterruptWatchdogRule, TraceLoopRule
 
 RULES: list[Rule] = [
     CrashCategoryRule(),
     BreakpointKindRule(),
     StackOverflowRule(),
     InterruptWatchdogRule(),
+    TraceLoopRule(),
     CacheErrorRule(),
     AddressClassRule(),
     ContextQualityRule(),
     InvalidInstructionTargetRule(),
     IndirectCallRule(),
     FaultingAccessRule(),
+    ValueOriginRule(),
+    TraceBacktraceRule(),
+    # The summary lists the findings in this order. The trace rules come last, after the crash findings.
+    TraceCaptureRule(),
+    TraceAnchorRule(),
 ]
 
 

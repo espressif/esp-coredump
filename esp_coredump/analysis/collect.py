@@ -30,6 +30,7 @@ from ..corefile.riscv import (
     find_exc_frame,
     parse_exc_frame_csrs,
 )
+from ..corefile.riscv_trace import TRACE_NOTE_NAME, TraceNoteError, parse_riscv_trace_desc
 from . import riscv
 from .checks import run_checks
 from .paths import short_path, short_paths_in_text
@@ -40,6 +41,11 @@ from .report import (
     STACK_ISR,
     STACK_OK,
     STACK_SP_OUTSIDE,
+    TRACE_BAD_NOTE,
+    TRACE_ELF_MISMATCH,
+    TRACE_FAILED,
+    TRACE_NO_DECODER,
+    TRACE_NO_NOTE,
     AnalysisReport,
     CrashInfo,
     Disassembly,
@@ -51,11 +57,13 @@ from .report import (
     RomInfo,
     TargetInfo,
     Task,
+    TraceInfo,
     Warn,
     no_source,
     source_problem,
 )
 from .sections import data_holds, read_elf_sections, read_instruction
+from .trace import REPORT_HISTORY_STEPS, decode_trace, load_decoder, trace_from_note, warn_failed
 
 MAX_FRAMES = 64
 # instructions kept before and after the anchor in the disassembly window
@@ -130,8 +138,10 @@ def check_elf_match(core_sha: str, app_sha256: str) -> str:
 class ReportCollector:
     """Build the report for a CoreDump object."""
 
-    def __init__(self, coredump):
+    def __init__(self, coredump, trace_steps: int = REPORT_HISTORY_STEPS):
         self.cd = coredump
+        # how many history steps of the hardware trace to keep
+        self.trace_steps = trace_steps
         self.notes: dict[int, list] = {}
         self.temp_files: list[str] = []
         # set by _add_tasks
@@ -147,6 +157,8 @@ class ReportCollector:
         self.call_ra: int | None = None
         # set by _add_gdb_data: (address, instruction) of the call that ends at call_ra
         self.call: tuple[int, int] | None = None
+        # set by _add_rom when the ROM ELF is mapped, so the trace decoder reads the same file
+        self.rom_elf_path: str | None = None
 
     def build(self) -> AnalysisReport:
         try:
@@ -222,6 +234,7 @@ class ReportCollector:
         self._add_rom(report, chip, info.get('chip_rev'))
         self._add_stack_status(report)
         self._add_memory_areas(report)
+        self._add_trace(report, info['core_elf_path'])
         self._add_facts(report)
         return report
 
@@ -259,6 +272,46 @@ class ReportCollector:
             return
         if sections:
             report.rom = RomInfo(name=os.path.basename(path), sections=sections)
+            self.rom_elf_path = path
+
+    def _add_trace(self, report: AnalysisReport, core_elf_path: str) -> None:
+        """
+        Read the hardware trace the core dump holds. Like the ROM ELF, it only adds
+        evidence. A trace that cannot be read leaves a warning and the rest of the report.
+        Needs the crash, for the anchor, the ROM sections, for the trace addresses, and
+        the memory areas, which name the stack a value was loaded from.
+        """
+        desc = self._note_desc(ESPCoreDumpElfFile.PT_ESP_RISCV_TRACE, TRACE_NOTE_NAME)
+        if desc is None:
+            report.trace = TraceInfo(TRACE_NO_NOTE)
+            return
+        if load_decoder() is None:
+            # esp-riscv-trace reads the note too, so without it the note is not read
+            report.trace = TraceInfo(TRACE_NO_DECODER)
+            return
+        try:
+            note = parse_riscv_trace_desc(desc)
+        except TraceNoteError as e:
+            # the decoder is loaded, so the note itself is malformed
+            report.trace = TraceInfo(TRACE_BAD_NOTE)
+            report.warn(Warn.TRACE_BAD_NOTE, f'The trace note in the core dump can not be read, so the hardware trace is not used. {e}')
+            return
+        try:
+            info = trace_from_note(note, self.cd.exe_elf.sha256, report.crash.core)
+        except Exception as e:
+            # such as an esp-riscv-trace older than the one pyproject.toml requires
+            report.trace = TraceInfo(TRACE_FAILED)
+            warn_failed(report, e)
+            return
+        report.trace = info
+        if info.status == TRACE_ELF_MISMATCH:
+            report.warn(
+                Warn.TRACE_ELF_MISMATCH,
+                'The hardware trace was recorded by another application ELF. The SHA-256 in its note differs, so the trace is not used.',
+                [c.id for c in info.cores],
+            )
+            return
+        decode_trace(report, info, core_elf_path, self.cd.prog, self.rom_elf_path, self.mtval, self.trace_steps)
 
     def _note_desc(self, note_type: int, name: bytes | None = None) -> bytes | None:
         for note in self.notes.get(note_type, []):
@@ -573,8 +626,11 @@ class ReportCollector:
             add('fact:crashed-stack-status', 'stack_status', None if status == NOT_AVAILABLE else status, 'gdb')
 
 
-def build_report(coredump) -> AnalysisReport:
-    """Build the crash report for a CoreDump object and run the checks."""
-    report = ReportCollector(coredump).build()
+def build_report(coredump, trace_steps: int = REPORT_HISTORY_STEPS) -> AnalysisReport:
+    """
+    Build the crash report for a CoreDump object and run the checks. trace_steps is how
+    many history steps of the hardware trace to keep.
+    """
+    report = ReportCollector(coredump, trace_steps).build()
     run_checks(report)
     return report

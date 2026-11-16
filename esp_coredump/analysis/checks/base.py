@@ -9,13 +9,15 @@ Base class for check rules.
 
 from __future__ import annotations
 
+from typing import Sequence
+
 from ..report import (
     CHECK_CONFIRMED,
     CHECK_FOUND,
     CHECK_NOT_ENOUGH_DATA,
     AnalysisReport,
     CheckResult,
-    ElfSectionInfo,
+    CodePlace,
     Fact,
     Frame,
 )
@@ -56,33 +58,46 @@ class Rule:
         return self._result(CHECK_NOT_ENOUGH_DATA, summary, list(evidence_ids), subject)
 
 
-def app_section_at(report: AnalysisReport, addr: int) -> ElfSectionInfo | None:
-    """The app ELF section addr falls in, or None. Sections can overlap, and code wins."""
-    sections = [s for s in report.elf.sections if s.contains(addr)]
-    return next((s for s in sections if s.kind == 'code'), sections[0] if sections else None)
+def source_text(place: CodePlace | Frame | None, form: str = ' ({})') -> str:
+    """The 'file:line' of a place or frame put into form, or '' unless both are known."""
+    if place is None or not place.file or not place.line:
+        return ''
+    return form.format(f'{place.file}:{place.line}')
 
 
-def code_section(report: AnalysisReport, addr: int) -> tuple[str, bool] | None:
-    """
-    The executable section addr falls in, as (name, is_rom), or None.
-    ROM sections are only known when the ROM ELF was found, so None means
-    'not accounted for', not 'not executable'.
-    """
-    section = app_section_at(report, addr)
-    if section is not None and section.kind == 'code':
-        return section.name, False
-    if report.rom is not None:
-        for section in report.rom.sections:
-            if section.contains(addr):
-                return section.name, True
-    return None
+def join_and(items: Sequence[str]) -> str:
+    """Items as rule text, like 'a', 'a and b' or 'a, b and c'."""
+    if len(items) < 2:
+        return ''.join(items)
+    return f'{", ".join(items[:-1])} and {items[-1]}'
 
 
-def frame_place(frame: Frame | None) -> str:
+def frame_place(frame: CodePlace | Frame | None) -> str:
     """A frame as rule text, like 'f() (main/app.c:12)', or '' when it has no function name."""
     if frame is None or not frame.function:
         return ''
-    return f'{frame.function}()' + (f' ({frame.file}:{frame.line})' if frame.file and frame.line else '')
+    return f'{frame.function}()' + source_text(frame)
+
+
+def place_name(place: CodePlace | Frame, form: str = ' ({})') -> str:
+    """A place as rule text, like 'f() (main/app.c:12)', or by its address, like '0x40001000', when it has no function name."""
+    name = f'{place.function}()' if place.function else f'0x{place.pc:08x}'
+    return name + source_text(place, form)
+
+
+def address_text(place: CodePlace) -> str:
+    """An address with its source line only, like '0x40001000 (main/app.c:12)'."""
+    return f'0x{place.pc:08x}' + source_text(place)
+
+
+def place_text(place: CodePlace | None) -> str:
+    """An address as rule text, like '0x40001000 in f() (main/app.c:12)'."""
+    if place is None:
+        return 'an unknown address'
+    text = f'0x{place.pc:08x}'
+    if place.function:
+        text += f' in {place.function}()' + source_text(place)
+    return text
 
 
 def get_fact(report: AnalysisReport, fact_id: str) -> Fact | None:

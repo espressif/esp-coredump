@@ -29,17 +29,30 @@ IDF_CAUSE_NAMES = {
     MCAUSE_MEMORY_PROTECTION: 'Memory protection fault',
     MCAUSE_STACK_PROTECTION: 'Stack protection fault',
 }
+# Chips with the CLIC interrupt controller. ESP-IDF saves the mcause of an interrupt that
+# panics on them as the interrupt number less the 16 local interrupts, see _call_panic_handler.
+CLIC_CHIPS = ('esp32c5', 'esp32c61', 'esp32h4', 'esp32p4', 'esp32s31')
+CLIC_LOCAL_INTERRUPTS = 16
 # IDF uses this mcause when there is no real crash info
 MCAUSE_INVALID = 0xDEADC0DE
+MCAUSE_INSTRUCTION_ACCESS_FAULT = 1
 MCAUSE_ILLEGAL_INSTRUCTION = 2
 MCAUSE_BREAKPOINT = 3
+MCAUSE_LOAD_ACCESS_FAULT = 5
+MCAUSE_STORE_ACCESS_FAULT = 7
+# The exceptions IDF saves as MCAUSE_CACHE_ERROR when a cache error is active,
+# see panic_soc_check_pseudo_cause() in ESP-IDF
+CACHE_ERROR_CAUSES = (MCAUSE_INSTRUCTION_ACCESS_FAULT, MCAUSE_ILLEGAL_INSTRUCTION, MCAUSE_LOAD_ACCESS_FAULT)
+# The exceptions of a bus error. Chips with SOC_ASYNCHRONOUS_BUS_ERROR_MODE in ESP-IDF
+# take them some instructions after the load or store that caused them.
+BUS_ERROR_CAUSES = (MCAUSE_LOAD_ACCESS_FAULT, MCAUSE_STORE_ACCESS_FAULT)
 
 # Instruction address misaligned, instruction access fault, instruction page fault
-INSTRUCTION_FETCH_CAUSES = (0, 1, 12)
+INSTRUCTION_FETCH_CAUSES = (0, MCAUSE_INSTRUCTION_ACCESS_FAULT, 12)
 # Load address misaligned, load access fault, load page fault
-LOAD_CAUSES = (4, 5, 13)
+LOAD_CAUSES = (4, MCAUSE_LOAD_ACCESS_FAULT, 13)
 # Store/AMO address misaligned, store/AMO access fault, store/AMO page fault
-STORE_CAUSES = (6, 7, 15)
+STORE_CAUSES = (6, MCAUSE_STORE_ACCESS_FAULT, 15)
 # Environment call from U-mode, S-mode and M-mode
 ENVIRONMENT_CALL_CAUSES = (8, 9, 11)
 # For these causes, mtval holds the bad address
@@ -61,6 +74,17 @@ def decode_mcause(mcause: int | None) -> tuple[str | None, str | None]:
     if name is None:
         return None, None
     return name, 'interrupt' if mcause & MCAUSE_INTERRUPT_BIT else 'exception'
+
+
+def panic_interrupt(mcause: int | None, chip: str | None) -> int | None:
+    """
+    The mcause exception code of the interrupt that ran the panic handler, as the CPU and
+    the hardware trace have it, when ESP-IDF saved mcause from such an interrupt.
+    """
+    if mcause not in IDF_CAUSE_NAMES:
+        return None
+    number = mcause & ~IDF_CPU1_FLAG
+    return number + CLIC_LOCAL_INTERRUPTS if chip in CLIC_CHIPS else number
 
 
 def get_bad_address(mcause: int | None, mtval: int | None) -> int | None:

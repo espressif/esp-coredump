@@ -9,6 +9,11 @@ from typing import Any, List, Optional, Tuple  # noqa: F401
 from .elf import ElfFile, ESPCoreDumpElfFile  # noqa: F401
 
 TRACE_NOTE_NAME = b'ESP_RISCV_TRACE'
+# Chips with a RISC-V trace encoder, whose core dumps can hold this note
+TRACE_CHIPS = ('esp32c5', 'esp32c6', 'esp32c61', 'esp32h2', 'esp32h21', 'esp32h4', 'esp32p4', 'esp32s31')
+# History steps of the trace the analyze summary shows by default. Kept out of the
+# analysis package, so the CLI help can name it without importing that package.
+TRACE_HISTORY_STEPS = 12
 
 
 class TraceNoteError(ValueError):
@@ -31,6 +36,11 @@ def parse_riscv_trace_note(core_elf):  # type: (ElfFile) -> Optional[Tuple[Any, 
     )
     if desc is None:
         return None
+    return parse_riscv_trace_desc(desc)
+
+
+def parse_riscv_trace_desc(desc):  # type: (bytes) -> Tuple[Any, List[Any]]
+    """Parse the desc of the ESP_RISCV_TRACE note with esp-riscv-trace, into the note header and the per-core records."""
     try:
         from esp_riscv_trace import AbiError, parse_note
     except ImportError:
