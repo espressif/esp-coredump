@@ -29,7 +29,6 @@ INCOMPLETE_WARNINGS = (
 
 class ContextQualityRule(Rule):
     id = 'context-quality.v1'
-    needs = ('tasks[].stack.status', 'warnings', 'fact:in-interrupt')
 
     def run(self, report):
         results = []

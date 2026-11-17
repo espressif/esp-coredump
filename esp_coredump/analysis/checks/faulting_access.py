@@ -28,7 +28,6 @@ ACCESS_CAUSES = riscv.LOAD_CAUSES + riscv.STORE_CAUSES
 class FaultingAccessRule(Rule):
     id = 'faulting-access.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc', 'fact:bad-address', 'fact:pc-instruction', 'crashed task registers')
 
     def run(self, report):
         if report.crash.kind in ('software_panic', 'interrupt'):

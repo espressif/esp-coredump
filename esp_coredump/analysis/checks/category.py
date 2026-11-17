@@ -39,7 +39,6 @@ ABORT_FUNCTIONS = ('panic_abort', 'esp_system_abort')
 
 class CrashCategoryRule(Rule):
     id = 'crash-category.v1'
-    needs = ('fact:panic-details', 'fact:mcause', 'crashed task frame 0')
 
     def run(self, report):
         crash = report.crash

@@ -35,8 +35,6 @@ class Rule:
     id = ''
     # Architectures the rule works on. Empty means all.
     architectures: tuple[str, ...] = ()
-    # What the rule reads, for people who read the code
-    needs: tuple[str, ...] = ()
 
     def applies_to(self, report: AnalysisReport) -> bool:
         return not self.architectures or report.target.architecture in self.architectures

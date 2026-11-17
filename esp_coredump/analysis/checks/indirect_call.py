@@ -21,7 +21,6 @@ from .base import Rule, frame_place, get_fact
 class IndirectCallRule(Rule):
     id = 'indirect-call.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc (mepc == mtval)', 'fact:call-address', 'fact:call-instruction', 'crashed task registers')
 
     def run(self, report):
         if report.crash.kind in ('software_panic', 'interrupt'):

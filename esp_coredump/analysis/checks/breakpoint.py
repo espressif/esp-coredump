@@ -19,7 +19,6 @@ STACK_WATCH_AREA_SIZE = 32
 class BreakpointKindRule(Rule):
     id = 'breakpoint-kind.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc', 'fact:mtval', 'fact:pc-instruction', 'task stack bounds')
 
     def run(self, report):
         mcause = get_fact(report, 'fact:mcause')

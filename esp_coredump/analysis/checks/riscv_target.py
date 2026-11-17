@@ -14,7 +14,6 @@ from .base import NEAR_ZERO_LIMIT, Rule, code_section, frame_place, get_fact
 class InvalidInstructionTargetRule(Rule):
     id = 'invalid-instruction-target.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc (mepc)', 'fact:bad-address (mtval)', 'crashed task frame 1')
 
     def run(self, report):
         if report.crash.kind in ('software_panic', 'interrupt'):

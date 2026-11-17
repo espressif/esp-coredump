@@ -34,7 +34,6 @@ def _data_section(report: AnalysisReport, addr: int) -> ElfSectionInfo | None:
 class CacheErrorRule(Rule):
     id = 'cache-error.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc', 'crashed task frames 0 and 1', 'crashed task mtval', 'elf.sections')
 
     def run(self, report):
         mcause = get_fact(report, 'fact:mcause')

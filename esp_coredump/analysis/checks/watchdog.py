@@ -19,7 +19,6 @@ IWDT_CAUSES = {cause: cpu for cpu, cause in enumerate(riscv.INTERRUPT_WDT_CAUSES
 class InterruptWatchdogRule(Rule):
     id = 'interrupt-watchdog.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc', 'fact:core', 'fact:pc-instruction', 'crashed task frame 0')
 
     def run(self, report):
         mcause = get_fact(report, 'fact:mcause')

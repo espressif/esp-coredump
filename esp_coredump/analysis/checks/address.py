@@ -20,7 +20,6 @@ PRINTABLE = range(0x20, 0x7F)
 
 class AddressClassRule(Rule):
     id = 'address-class.v1'
-    needs = ('fact:pc', 'fact:bad-address', 'elf.sections', 'rom.sections', 'memory_areas')
 
     def run(self, report):
         span = self._section_span(report)
