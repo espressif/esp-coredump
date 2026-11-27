@@ -5,9 +5,22 @@
 #
 """
 Rule: say where the crash PC and the bad address point to.
+
+Where an address lies, by the app ELF, the ROM and the saved memory, is 'confirmed'.
+A NULL pointer, a near-zero address and four printable ASCII bytes are 'found', because
+the address alone does not show what the code meant.
+
+A near-zero address is reported as a likely NULL pointer plus a field offset. When a
+hardware trace that ends in this crash shows that the code set it as a constant, as in
+(int *)0x4, the report names that constant and the instruction that set it. That result
+is 'confirmed', or 'found' when the walk crossed an interrupt or exception handler, a
+call to untraced code, or a decoder warning, as for value-origin.v1.
 """
 
-from .base import NEAR_ZERO_LIMIT, Rule, app_section_at, code_section, get_fact
+from ..sections import app_section_at, code_section
+from .base import NEAR_ZERO_LIMIT, Rule, get_fact, place_text
+from .origin import caveats, constant_origin
+from .trace import anchored_core
 
 # (fact id, subject, name used in the text)
 ADDRESS_FACTS = (
@@ -20,7 +33,6 @@ PRINTABLE = range(0x20, 0x7F)
 
 class AddressClassRule(Rule):
     id = 'address-class.v1'
-    needs = ('fact:pc', 'fact:bad-address', 'elf.sections', 'rom.sections', 'memory_areas')
 
     def run(self, report):
         span = self._section_span(report)
@@ -42,13 +54,16 @@ class AddressClassRule(Rule):
     def _classify(self, report, fact, subject, name, span):
         addr = fact.value
         evidence = [fact.id]
-        area = next((a for a in report.memory_areas if a.contains(addr)), None)
+        area = report.area_at(addr)
         if area is not None:
             evidence.append(area.id)
 
         if addr == 0:
             return self.found(f'{name} 0x{addr:08x} is a NULL pointer.', evidence, subject, 'near_zero')
         if addr < NEAR_ZERO_LIMIT:
+            path = constant_origin(report, addr)
+            if path is not None:
+                return self._constant(report, path, evidence, subject, name)
             return self.found(
                 f'{name} 0x{addr:08x} is near zero (NULL + 0x{addr:x}). This often means a NULL pointer used with a small offset.',
                 evidence,
@@ -88,6 +103,22 @@ class AddressClassRule(Rule):
             subject,
             'unknown',
         )
+
+    def _constant(self, report, path, evidence, subject, name):
+        addr = path[0].value
+        writer = path[-1]
+        core = anchored_core(report)
+        evidence = evidence + [core.id] + [step.id for step in path]
+        unproven = caveats(path)
+        text = ' '.join(
+            [
+                f'{name} 0x{addr:08x} is near zero. The hardware trace shows that the code sets it as a constant, '
+                f'by {writer.instruction} at {place_text(writer.site)}.'
+            ]
+            + unproven
+        )
+        result = self.found if unproven else self.confirmed
+        return result(text, evidence, subject, 'constant_address')
 
     @staticmethod
     def _section_span(report):

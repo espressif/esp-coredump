@@ -1,24 +1,43 @@
 
 Crash: Store access fault (store fault)
-  core 0, task 'main' (task:0), PC 0x4000e9a2, bad address 0x00000000
-  stack ok (SP uses 128 of 4092 bytes)
-  in null_write() at main/test_core_dump.c:73
+  core 0, task 'main' (task:0), PC 0x4000e9c4, bad address 0x00000000
+  stack ok (SP uses 144 of 4084 bytes)
+  in null_write() at main/test_core_dump.c:74
 Called from:
-  app_main() at main/test_core_dump.c:102
+  crash_by_boot_count() at main/test_core_dump.c:95
+  app_main() at main/test_core_dump.c:132
   main_task() at components/freertos/app_startup.c:154
   vPortTaskWrapper() at components/freertos/FreeRTOS-Kernel/portable/riscv/port.c:267
-Disassembly around 0x4000e9a2 (the faulting instruction):
+Disassembly around 0x4000e9c4 (the faulting instruction):
   Dump of assembler code for function null_write:
-     0x4000e992 <+0>:  lui  a5,0x2f00f
-     0x4000e996 <+4>:  lw  a4,-1140(a5) # 0x2f00eb8c <s_null_dest>
-     0x4000e99a <+8>:  lui  a5,0xa5a5a
-     0x4000e99e <+12>:  addi  a5,a5,1445 # 0xa5a5a5a5
-     0x4000e9a2 <+16>:  sw  a5,0(a4)
-     0x4000e9a4 <+18>:  ret
+     0x4000e9b4 <+0>:  lui  a5,0x2f00f
+     0x4000e9b8 <+4>:  lw  a4,-1020(a5) # 0x2f00ec04 <s_null_dest>
+     0x4000e9bc <+8>:  lui  a5,0xa5a5a
+     0x4000e9c0 <+12>:  addi  a5,a5,1445 # 0xa5a5a5a5
+     0x4000e9c4 <+16>:  sw  a5,0(a4)
+     0x4000e9c6 <+18>:  ret
+Execution before the crash (hardware trace, core 0, 2,993 instructions without loss):
+  ... 913 earlier steps
+              <- rtos_int_exit() at components/freertos/FreeRTOS-Kernel/portable/riscv/portasm.S:858
+            <- _interrupt_handler() at components/riscv/vectors.S:619
+          ~> task switch to vPortClearInterruptMaskFromISR() at components/freertos/FreeRTOS-Kernel/portable/riscv/port.c:528 (the trap handler ran the scheduler and resumed another task at the interrupted instruction)
+        <- prvAddNewTaskToReadyList() at components/freertos/FreeRTOS-Kernel/tasks.c:1337
+      <- xTaskCreateStaticPinnedToCore() at components/freertos/esp_additions/freertos_tasks_c_additions.h:363
+    <- create_task_use_cap() at main/test_core_dump.c:30
+  <- app_main() at main/test_core_dump.c:132
+  -> crash_by_boot_count() from main/test_core_dump.c:132
+    -> esp_reset_reason() from main/test_core_dump.c:90, returned
+    -> null_write() from main/test_core_dump.c:95
+      !! Store access fault in null_write() at main/test_core_dump.c:74
+  the trace of core 1 ends in esp_cpu_wait_for_intr() at components/esp_hw_support/cpu.c:64, not aligned in time with core 0
 Findings:
-  [confirmed] A store through a4 faulted. The instruction at 0x4000e9a2 in null_write()
-              (main/test_core_dump.c:73) writes 4 bytes at 0(a4). a4 holds 0x00000000, so the
-              address is 0x00000000, which is the address the CPU faulted on. The core dump does not
-              show where the value in a4 came from.
+  [confirmed] A store through a4 faulted. The instruction at 0x4000e9c4 in null_write()
+              (main/test_core_dump.c:74) writes 4 bytes at 0(a4). a4 holds 0x00000000, so the
+              address is 0x00000000, which is the address the CPU faulted on. The hardware trace
+              shows where a4 got this value.
+  [confirmed] The hardware trace shows that a4 = 0x00000000 was loaded by lw a4,-1020(a5) at
+              0x4000e9b8 in null_write() (main/test_core_dump.c:74) from 0x2f00ec04 (s_null_dest).
+  [confirmed] The hardware trace of core 0 ends in this crash. Its exception has the same mcause,
+              mepc and mtval as the saved exception frame.
   [found]     The bad address 0x00000000 is a NULL pointer.
 Warnings: none

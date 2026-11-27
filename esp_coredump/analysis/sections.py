@@ -4,14 +4,14 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 """
-Read section bounds and instruction bytes from an ELF file.
+Read section bounds and instruction bytes from an ELF file, and find the section an address is in.
 """
 
 from __future__ import annotations
 
 from ..corefile.elf import ElfFile, ElfHeaderTables, ElfSection, ElfSegment, ESPCoreDumpElfFile
 from . import riscv
-from .report import ElfSectionInfo
+from .report import AnalysisReport, ElfSectionInfo
 
 
 def read_elf_sections(elf_path: str) -> list[ElfSectionInfo]:
@@ -43,6 +43,28 @@ def read_elf_sections(elf_path: str) -> list[ElfSectionInfo]:
             kind = 'data'
         sections.append(ElfSectionInfo(name, sh.sh_addr, sh.sh_size, kind))
     return sections
+
+
+def app_section_at(report: AnalysisReport, addr: int) -> ElfSectionInfo | None:
+    """The app ELF section addr falls in, or None. Sections can overlap, and code wins."""
+    sections = [s for s in report.elf.sections if s.contains(addr)]
+    return next((s for s in sections if s.kind == 'code'), sections[0] if sections else None)
+
+
+def code_section(report: AnalysisReport, addr: int) -> tuple[str, bool] | None:
+    """
+    The executable section addr falls in, as (name, is_rom), or None.
+    ROM sections are only known when the ROM ELF was found, so None means
+    'not accounted for', not 'not executable'.
+    """
+    section = app_section_at(report, addr)
+    if section is not None and section.kind == 'code':
+        return section.name, False
+    if report.rom is not None:
+        for section in report.rom.sections:
+            if section.contains(addr):
+                return section.name, True
+    return None
 
 
 def data_holds(chunk: ElfSection | ElfSegment, addr: int) -> bool:

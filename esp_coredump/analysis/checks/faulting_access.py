@@ -13,12 +13,19 @@ formed, even when the load writes the same register it reads from. Nothing about
 earlier events is assumed, and three separately recorded facts agree: the register
 in the exception frame, mtval, and the direction mcause reports.
 
+Some chips take a bus error some instructions after the load or store that caused
+it. ESP-IDF then saves the pc of that access as mepc, and the instructions after it
+can have changed the base register. A hardware trace that shows the access gives the
+value the base register held there.
+
 Where the value in the base register came from is a different question. A dump
-does not answer it.
+does not answer it. A hardware trace that ends in this crash can, and value-origin.v1 does.
 """
 
 from .. import riscv
 from .base import Rule, frame_place, get_fact
+from .origin import origin_root
+from .trace import anchored_core
 
 # Load and store causes. The instruction fetch causes belong to IndirectCallRule,
 # where the PC is the jump target and not an instruction that ran.
@@ -28,7 +35,6 @@ ACCESS_CAUSES = riscv.LOAD_CAUSES + riscv.STORE_CAUSES
 class FaultingAccessRule(Rule):
     id = 'faulting-access.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc', 'fact:bad-address', 'fact:pc-instruction', 'crashed task registers')
 
     def run(self, report):
         if report.crash.kind in ('software_panic', 'interrupt'):
@@ -60,10 +66,19 @@ class FaultingAccessRule(Rule):
             ]
         base, offset, width = access
         name = riscv.reg_name(base)
+        # the trace that shows this load or store as the one of a bus error the CPU took after it
+        late = anchored_core(report)
+        if late is not None and (late.access is None or late.access.pc != pc.value):
+            late = None
+        root = origin_root(report, name) if base else None
+        # the value the trace shows in the base register at that load or store
+        traced = root.value if late is not None and root is not None else None
         # x0 reads as zero on every RISC-V core, so the collector saves no word for
         # it and we need none. Every other base has to be in the exception frame.
         if base == 0:
             value = 0
+        elif traced is not None:
+            value = traced
         elif name in task.registers:
             value = task.registers[name]
         else:
@@ -91,6 +106,16 @@ class FaultingAccessRule(Rule):
             ]
 
         if effective != bad.value:
+            if late is not None and base and traced is None:
+                return [
+                    self.not_enough_data(
+                        f'The CPU took this bus error some instructions after the {kind} at 0x{pc.value:08x}, so {name} in the '
+                        f'exception frame can hold a later value, and the hardware trace does not show the one it held at the {kind}. '
+                        'No register is named.',
+                        evidence + [late.id],
+                        subject='access',
+                    )
+                ]
             return [
                 self.not_enough_data(
                     f'The address formed by {name} + {offset} is 0x{effective:08x}, but the CPU reported '
@@ -110,7 +135,14 @@ class FaultingAccessRule(Rule):
             origin = f'Nothing set {name}, because the register is wired to zero.'
         else:
             holds = f'{name} holds 0x{value:08x}'
-            origin = f'The core dump does not show where the value in {name} came from.'
+            if traced is not None and late is not None:
+                holds = f'The CPU took this bus error some instructions later, and the hardware trace shows that {name} held 0x{value:08x} at the {kind}'
+                evidence.append(late.id)
+            if root is not None:
+                origin = f'The hardware trace shows where {name} got this value.'
+                evidence.append(root.id)
+            else:
+                origin = f'The core dump cannot prove where the value in {name} came from.'
         return [
             self.confirmed(
                 f'A {kind} through {name} faulted. The instruction at 0x{pc.value:08x}{where} '

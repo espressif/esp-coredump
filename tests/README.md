@@ -47,26 +47,30 @@ Remove the first line with `espcoredump.py vX.Y.Z`.
 
 ## Update `expected_analysis` Test Data
 
-`./esp32s31/expected_analysis_null_write` tests `esp-coredump analyze`. The crash is chosen by `sdkconfig.null_write` in `test_apps`, so the case needs its own build and ELF. One case keeps the ELF count down; add another only with a crash the store fault does not already prove:
+`./esp32s31/expected_analysis_*` tests `esp-coredump analyze` on two crashes: `null_write`, a store through a NULL pointer, and `bad_call`, a call through a function pointer that holds 0x4. Both come from one build with `sdkconfig.analysis` in `test_apps`: each boot after a panic runs the next crash, and the boot after the last one stays up. Add a crash only if neither of these proves the same thing:
 
 ```sh
 TARGET=esp32s31
-CASE=null_write
-idf.py -C test_apps -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.$CASE" set-target $TARGET build
-# flash, then save the base64 text between the CORE DUMP START and END markers
-# as ./$TARGET/coredump_$CASE.b64. The crash runs from app_main and
-# sdkconfig.defaults sets CONFIG_ESP_COREDUMP_UART_DELAY=0, so the dump prints
-# on its own at every boot.
-cp test_apps/build/test_core_dump.elf ./test_apps/built_apps/${TARGET}_${CASE}.elf
+idf.py -C test_apps -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.analysis" set-target $TARGET build
+# flash, reset once, then save the base64 text between the CORE DUMP START and
+# END markers of the first dump as ./$TARGET/coredump_null_write.b64 and of the
+# second as ./$TARGET/coredump_bad_call.b64. sdkconfig.defaults sets
+# CONFIG_ESP_COREDUMP_UART_DELAY=0, so the dumps print on their own.
+cp test_apps/build/test_core_dump.elf ./test_apps/built_apps/${TARGET}_analysis.elf
 ```
 
 To update the expected output run
 
 ```sh
-ESP_COREDUMP_NO_SOURCE=1 espcoredump.py --chip $TARGET analyze -c ./$TARGET/coredump_$CASE.b64 -t b64 ./test_apps/built_apps/${TARGET}_${CASE}.elf > ./$TARGET/expected_analysis_$CASE
+ELF=./test_apps/built_apps/${TARGET}_analysis.elf
+for CASE in null_write bad_call; do
+    ESP_COREDUMP_NO_SOURCE=1 espcoredump.py --chip $TARGET analyze -c ./$TARGET/coredump_$CASE.b64 -t b64 $ELF > ./$TARGET/expected_analysis_$CASE
+done
 ```
 
 Remove the first line with `espcoredump.py vX.Y.Z`.
+
+The dumps hold a hardware trace (`CONFIG_ESP_RISCV_TRACE_ENABLE` in `sdkconfig.defaults.esp32s31`). `expected_analysis_$CASE` shows it, so generate it on Python 3.11 or newer, where esp-coredump installs `esp-riscv-trace`.
 
 These files pin GDB's disassembly text and the ROM symbol names, so a toolchain or `esp-rom-elfs` update can change them. That is expected: regenerate them and read the diff, which is also how a decoding change gets reviewed.
 

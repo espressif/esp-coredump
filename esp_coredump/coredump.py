@@ -54,7 +54,7 @@ from .corefile.loader import (
     get_core_file_format,
 )
 from .corefile.riscv import RISCV_ISR_CTX_IDX
-from .corefile.riscv_trace import TraceNoteError, format_riscv_trace_note, parse_riscv_trace_note
+from .corefile.riscv_trace import TRACE_HISTORY_STEPS, TraceNoteError, format_riscv_trace_note, parse_riscv_trace_note
 
 MORE_INFO_MSG = 'Read more: https://github.com/espressif/esp-coredump/blob/master/README.md#installation'
 GDB_NOT_FOUND_ERROR = f'GDB executable not found. Please install GDB or set up ESP-IDF to complete the action. {MORE_INFO_MSG}'
@@ -784,18 +784,22 @@ class CoreDump:
         print('Done!')
         return temp_files  # type: ignore
 
-    def analyze(self, json_path=None):  # type: (Optional[str]) -> None
+    def analyze(self, json_path=None, trace_history=None):  # type: (Optional[str], Optional[int]) -> None
         """
         Command to load a core dump from file or flash and print a crash summary.
         RISC-V only. With json_path, also write the machine-readable report there.
+        The hardware trace is read whenever the core dump holds one. trace_history
+        is how many steps of it the summary shows, the summary default when None.
 
         Raises ReportError when no analysis can be made, so the caller decides how to
         report it. The report collector removes its own temporary files.
         """
         # imported here so that info_corefile and dbg_corefile do not pay for it
         from .analysis import build_report, summary_text
+        from .analysis.trace import REPORT_HISTORY_STEPS
 
-        report = build_report(self)
+        steps = TRACE_HISTORY_STEPS if trace_history is None else trace_history
+        report = build_report(self, trace_steps=max(steps, REPORT_HISTORY_STEPS))
         # Written before the summary, so a failed write never prints a summary that
         # implies the file is there.
         if json_path:
@@ -803,4 +807,4 @@ class CoreDump:
             log.print(f'Report written to {escape(json_path)}', file=sys.stderr)
         # log.stdout, not log.print: the summary is the output of the command, so
         # --debug 0 must not silence it. The text is already wrapped, hence soft_wrap.
-        log.stdout.print(summary_text(report, self.prog), soft_wrap=True)
+        log.stdout.print(summary_text(report, self.prog, steps), soft_wrap=True)

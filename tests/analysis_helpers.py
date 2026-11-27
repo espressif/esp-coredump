@@ -17,8 +17,8 @@ import os
 from esp_coredump.analysis.report import NO_SOURCE_ENV
 
 TARGET = 'esp32s31'
-# The dumps the expected output tests use. One build, one case: see tests/README.md.
-ANALYSIS_CASES = ['null_write']
+# The dumps the expected output tests use, all from one build. See tests/README.md.
+ANALYSIS_CASES = ['null_write', 'bad_call']
 TEST_DIR_ABS_PATH = os.path.dirname(__file__)
 ESP_PROG_DIR = os.path.join(TEST_DIR_ABS_PATH, 'test_apps', 'built_apps')
 
@@ -27,7 +27,7 @@ def analysis_paths(case):
     """The core dump, application ELF and expected summary of one crash case."""
     return (
         os.path.join(TEST_DIR_ABS_PATH, TARGET, f'coredump_{case}.b64'),
-        os.path.join(ESP_PROG_DIR, f'{TARGET}_{case}.elf'),
+        os.path.join(ESP_PROG_DIR, f'{TARGET}_analysis.elf'),
         os.path.join(TEST_DIR_ABS_PATH, TARGET, f'expected_analysis_{case}'),
     )
 

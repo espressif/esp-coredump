@@ -6,7 +6,7 @@ A Python-based utility that helps users to retrieve and analyse core dumps. This
 
 - `dbg_corefile` - creates core dump ELF file and runs GDB debug session with this file. User can examine memory, variables and tasks states manually. Note that since not all memory is saved in core dump only values of variables allocated on stack will be meaningful
 
-- `analyze` - prints a crash summary: the crash category and faulting address, the crashed task and its backtrace, the instructions around the faulting one, and the results of independent checks. With `--json <path>` the same analysis is written as a machine-readable report. RISC-V targets only
+- `analyze` - prints a crash summary: the crash category and faulting address, the crashed task and its backtrace, the instructions around the faulting one, and the results of independent checks. With `--json <path>` the same analysis is written as a machine-readable report. If the firmware enables `CONFIG_ESP_RISCV_TRACE_ENABLE`, the summary also shows the hardware trace that led to the crash. RISC-V targets only
 
 ## Installation
 

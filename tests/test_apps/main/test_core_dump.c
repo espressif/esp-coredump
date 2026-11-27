@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include "esp_attr.h"
 #include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -60,7 +61,7 @@ static void set_tagged_vars(void)
 void set_cpp_tagged_vars(void);
 #endif
 
-#if CONFIG_TEST_CRASH_NULL_WRITE
+#if CONFIG_TEST_CRASH_ANALYSIS
 /* The pointer itself is volatile, so the compiler must keep the store instead of
    treating the NULL dereference as undefined behaviour and dropping the code. */
 static uint32_t *volatile s_null_dest;
@@ -71,6 +72,35 @@ static uint32_t *volatile s_null_dest;
 static void __attribute__((noinline)) null_write(void)
 {
     *s_null_dest = 0xA5A5A5A5;
+}
+
+/* Calling a function pointer that is not code faults on the instruction fetch.
+   GDB unwinds from 0x4 into stack bytes, so the backtrace after the caller is wrong. */
+static void __attribute__((noinline)) bad_call(void)
+{
+    void (*volatile func)(void) = (void (*)(void))0x4;
+    func();
+}
+
+/* Panics since power on. RTC_NOINIT keeps it over the reset after each panic. */
+static RTC_NOINIT_ATTR uint32_t s_crash_count;
+
+static void crash_by_boot_count(void)
+{
+    if (esp_reset_reason() != ESP_RST_PANIC) {
+        s_crash_count = 0;
+    }
+    switch (s_crash_count++) {
+    case 0:
+        null_write();
+        break;
+    case 1:
+        bad_call();
+        break;
+    default:
+        /* every dump is out, so stay up */
+        break;
+    }
 }
 #endif
 
@@ -98,11 +128,11 @@ void app_main(void)
     create_task_use_cap("ext_ram", MALLOC_CAP_8BIT | MALLOC_CAP_SPIRAM);
 #endif
 
-#if CONFIG_TEST_CRASH_NULL_WRITE
-    null_write();
-#endif
-
+#if CONFIG_TEST_CRASH_ANALYSIS
+    crash_by_boot_count();
+#else
     esp_rom_install_channel_putc(2, fail_once);
     esp_rom_printf("a");
+#endif
     vTaskDelete(NULL);
 }

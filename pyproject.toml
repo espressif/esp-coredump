@@ -36,7 +36,7 @@ dependencies = [
     "rich-click",
     "rich",
     # Coredump trace data requiring `esp-riscv-trace` can be generated only since ESP-IDF v6.2 which has also Python 3.11+ requirement
-    "esp-riscv-trace>=0.2.0; python_version >= '3.11'",
+    "esp-riscv-trace>=0.3.0; python_version >= '3.11'",
 ]
 
 [project.readme]
@@ -65,7 +65,7 @@ esp-coredump = "esp_coredump.__main__:main"
 include-package-data = true
 
 [tool.setuptools.package-data]
-esp_coredump = ["analysis/schema/*.json"]
+esp_coredump = ["analysis/*.json"]
 
 [tool.setuptools.packages.find]
 include = ["esp_coredump*"]

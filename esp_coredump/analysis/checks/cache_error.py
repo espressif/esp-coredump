@@ -8,21 +8,29 @@ Rule (RISC-V): a cache error, most often code that ran with the flash cache off
 and then reached into flash.
 
 ESP-IDF writes the cache error cause over the original one, so the core dump does
-not show whether the failing access was an instruction fetch or a load. An mtval
-in flash data away from the PC points to a load from there.
+not show whether the failing access was an instruction fetch or a load. A hardware
+trace that ends in this crash keeps the original mcause, and mtval with it. Without
+one, an mtval in flash data away from the PC points to a load from there.
 """
 
 from __future__ import annotations
 
 from .. import riscv
-from ..report import AnalysisReport, ElfSectionInfo
-from .base import Rule, app_section_at, frame_place, get_fact
+from ..report import AnalysisReport, ElfSectionInfo, TraceCore, TraceEntry
+from ..sections import app_section_at
+from .base import Rule, frame_place, get_fact, place_text
+from .trace import anchored_core
 
 UNKNOWN = (
     'ESP-IDF reports a cache error in place of the original exception, so the core dump '
     'does not show whether the failing access was an instruction fetch or a load, and it '
     'does not save the cache state.'
 )
+TRACED = 'The hardware trace shows that the exception ESP-IDF reported as a cache error is'
+FETCH_FAULTS = {
+    riscv.MCAUSE_INSTRUCTION_ACCESS_FAULT: 'an instruction access fault',
+    riscv.MCAUSE_ILLEGAL_INSTRUCTION: 'an illegal instruction',
+}
 
 
 def _data_section(report: AnalysisReport, addr: int) -> ElfSectionInfo | None:
@@ -34,7 +42,6 @@ def _data_section(report: AnalysisReport, addr: int) -> ElfSectionInfo | None:
 class CacheErrorRule(Rule):
     id = 'cache-error.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc', 'crashed task frames 0 and 1', 'crashed task mtval', 'elf.sections')
 
     def run(self, report):
         mcause = get_fact(report, 'fact:mcause')
@@ -45,20 +52,27 @@ class CacheErrorRule(Rule):
             return [self.confirmed('The CPU reported a cache error, but the PC is not available.', [mcause.id])]
 
         evidence = [mcause.id, pc.id]
+        # the exception IDF saved as a cache error, as the trace that ends in this crash records it
+        core = anchored_core(report)
+        fault = core.fault() if core is not None else None
+        if core is None or fault is None or fault.interrupt or fault.cause not in riscv.CACHE_ERROR_CAUSES:
+            fault = None
+        else:
+            evidence += [core.id, fault.id]
+        access = self._access(report, core, fault, pc.value)
         pc_section = app_section_at(report, pc.value)
         if pc_section is not None and 'flash' in pc_section.name:
-            return [self._flash_code(report, pc.value, pc_section, UNKNOWN, evidence)]
-        found = self._flash_mtval(report, pc.value, pc_section, evidence)
-        if found is not None:
-            return [found]
+            return [self._flash_code(report, pc.value, pc_section, access or UNKNOWN, evidence)]
+        data = _data_section(report, fault.tval) if fault is not None and fault.tval is not None else None
+        if fault is not None and fault.cause == riscv.MCAUSE_LOAD_ACCESS_FAULT and data is not None and 'flash' in data.name:
+            return [self._flash_data(report, pc.value, pc_section, access, evidence)]
+        if fault is None:
+            found = self._flash_mtval(report, pc.value, pc_section, evidence)
+            if found is not None:
+                return [found]
         # a cache error away from flash, so the flash-off pattern does not apply
-        return [
-            self.confirmed(
-                f'The CPU reported a cache error at 0x{pc.value:08x}. The core dump does not save the cache state, so the reason is not shown.',
-                evidence,
-                value='cache_error',
-            )
-        ]
+        head = f'The CPU reported a cache error at 0x{pc.value:08x}.' + (f' {access}' if access else '')
+        return [self.confirmed(f'{head} The core dump does not save the cache state, so the reason is not shown.', evidence, value='cache_error')]
 
     def _flash_code(self, report, pc, pc_section, access, evidence):
         head = f'The CPU reported a cache error while running flash code at 0x{pc:08x} in {pc_section.name}.'
@@ -79,6 +93,10 @@ class CacheErrorRule(Rule):
             else:
                 summary = f'{head} The next frame is {place}. {access}'
         return self.confirmed(summary, evidence, value='cache_error_in_flash_code')
+
+    def _flash_data(self, report, pc, pc_section, access, evidence):
+        summary = self._head(report, pc, evidence) + f' {access}' + _flash_off(pc_section)
+        return self.confirmed(summary, evidence, value='cache_error_on_flash_data')
 
     def _flash_mtval(self, report, pc, pc_section, evidence):
         """
@@ -108,6 +126,21 @@ class CacheErrorRule(Rule):
         if place:
             evidence.append(frame.id)
         return f'The CPU reported a cache error at 0x{pc:08x}' + (f' in {place}' if place else '') + '.'
+
+    @staticmethod
+    def _access(report: AnalysisReport, core: TraceCore | None, fault: TraceEntry | None, pc: int) -> str | None:
+        """What the trace shows about the failing access, as a sentence."""
+        if core is None or fault is None:
+            return None
+        if fault.cause in FETCH_FAULTS:
+            return f'{TRACED} {FETCH_FAULTS[fault.cause]}, so the failing access was the instruction fetch at 0x{pc:08x}.'
+        load = 'a load'
+        if fault.tval is not None:
+            section = _data_section(report, fault.tval)
+            load = f'a load from 0x{fault.tval:08x}' + (f' in {section.name}' if section is not None else '')
+        if core.access is not None:
+            load += f', by {core.access_instruction} at {place_text(core.access)}'
+        return f'{TRACED} a load access fault, so the failing access was {load}.'
 
 
 def _flash_off(pc_section: ElfSectionInfo | None) -> str:

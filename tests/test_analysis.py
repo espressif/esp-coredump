@@ -21,7 +21,6 @@ from analysis_helpers import (
     ANALYSIS_CASES,
     ESP_PROG_DIR,
     TARGET,
-    TEST_DIR_ABS_PATH,
     analysis_args,
     analysis_paths,
     analyze_argv,
@@ -40,6 +39,7 @@ from esp_coredump.analysis.checks.context import ContextQualityRule
 from esp_coredump.analysis.checks.faulting_access import FaultingAccessRule
 from esp_coredump.analysis.checks.indirect_call import IndirectCallRule
 from esp_coredump.analysis.checks.riscv_target import InvalidInstructionTargetRule
+from esp_coredump.analysis.checks.stack import StackOverflowRule
 from esp_coredump.analysis.collect import ReportCollector
 from esp_coredump.analysis.report import (
     CHECK_CONFIRMED,
@@ -57,6 +57,7 @@ from esp_coredump.analysis.report import (
     Frame,
     InputInfo,
     RomInfo,
+    StackInfo,
     TargetInfo,
     Task,
     Warn,
@@ -96,6 +97,14 @@ def test_report_matches_the_schema(tmp_path, case):
     for key in ('tasks', 'memory_areas', 'facts', 'warnings'):
         defined.update(item['id'] for item in report[key])
     defined.update(frame['id'] for task in report['tasks'] for frame in task['frames'])
+    for core in report.get('trace', {}).get('cores', []):
+        defined.add(core['id'])
+        defined.update(step['id'] for step in core.get('origin', []) + core.get('stack', []))
+        entries = list(core.get('history', []))
+        while entries:
+            entry = entries.pop()
+            defined.add(entry['id'])
+            entries.extend(entry.get('body', []))
     for check in report['checks']:
         assert not set(check['evidence_ids']) - defined, check['id']
 
@@ -703,6 +712,54 @@ def test_breakpoint_still_names_a_hardware_trigger_for_a_non_access():
     assert report.checks[0].value == 'hw_breakpoint'
 
 
+STACK_START = 0x2F010000
+
+
+def stack_watch_report(sp, insn=0xC31C, mtval=STACK_START + 8):
+    """The FreeRTOS watchpoint at the start of the stack of task 'main' fired, with sp saved in the exception frame."""
+    report = make_report(riscv.MCAUSE_BREAKPOINT, reason='Breakpoint', pc=0x4000E966)
+    report.facts.append(Fact('fact:pc-instruction', 'instruction', insn, 'elf'))
+    report.facts.append(Fact('fact:mtval', 'mtval', mtval, 'exception_frame'))
+    report.facts.append(Fact('fact:crashed-sp', 'stack_pointer', sp, 'exception_frame'))
+    stack = StackInfo(start=STACK_START, end=STACK_START + 1024, sp=sp)
+    report.tasks.append(Task(id='task:0', tcb=0x2F016000, name='main', crashed=True, stack=stack))
+    return report
+
+
+def test_store_below_sp_at_the_stack_watchpoint_is_no_overflow():
+    """c.sw a5,0(a4) wrote 400 bytes below sp, so the watchpoint fired with most of the stack still free."""
+    report = stack_watch_report(sp=STACK_START + 408)
+    run_checks(report, [BreakpointKindRule(), StackOverflowRule()])
+    watch, check = report.checks
+    assert watch.value == 'stack_overflow_watchpoint'
+    assert (check.result, check.value) == (CHECK_CONFIRMED, 'write_below_sp')
+    assert check.summary == (
+        "The stack did not run out, because sp is 0x2f010198, 400 bytes above the address the store wrote, and task 'main' "
+        'had 408 bytes of stack free below sp. The store wrote through a pointer below sp, into stack memory no frame uses. '
+        'Check how the code computes that address, for example a loop or an index that runs below the start of a local array.'
+    )
+    assert set(check.evidence_ids) == {'fact:mcause', 'fact:pc-instruction', 'fact:mtval', 'fact:crashed-sp', 'task:0'}
+
+
+@pytest.mark.parametrize(
+    'sp, insn, mtval',
+    [
+        pytest.param(STACK_START + 4, 0xC31C, STACK_START + 8, id='sp_in_the_watched_area'),
+        pytest.param(STACK_START + 408, 0x87D8, STACK_START + 8, id='load'),
+        pytest.param(STACK_START + 408, 0xC31C, STACK_START + 64, id='store_outside_the_watched_area'),
+        pytest.param(0x2F020000, 0xC31C, STACK_START + 8, id='sp_off_the_task_stack'),
+    ],
+)
+def test_stack_overflow_without_a_trace_names_only_a_write_below_sp(sp, insn, mtval):
+    """
+    A stack that ran out needs the trace to tell how. A load, another address or an sp
+    off the task stack shows no write below sp.
+    """
+    report = stack_watch_report(sp, insn, mtval)
+    run_checks(report, [StackOverflowRule()])
+    assert report.checks == []
+
+
 def test_indirect_call_needs_the_base_register_to_be_saved():
     """
     A missing register must not read as zero: that would invent a NULL function pointer.
@@ -861,15 +918,11 @@ def test_coredump_analyze_method_is_the_public_entry_point(tmp_path, capsys, mon
     Without this method an integration would have to import esp_coredump.analysis itself.
     """
     json_path = tmp_path / 'report.json'
-    coredump = CoreDump(
-        chip=TARGET,
-        core=os.path.join(TEST_DIR_ABS_PATH, TARGET, 'coredump_null_write.b64'),
-        core_format='b64',
-        prog=os.path.join(ESP_PROG_DIR, f'{TARGET}_null_write.elf'),
-    )
+    core, prog, _ = analysis_paths('null_write')
+    coredump = CoreDump(chip=TARGET, core=core, core_format='b64', prog=prog)
     monkeypatch.setenv(NO_SOURCE_ENV, '1')
     coredump.analyze(json_path=str(json_path))
     assert 'Crash:' in capsys.readouterr().out
     report = json.loads(json_path.read_text())
-    assert report['report_version'] == '1.0'
+    assert report['report_version'] == '1.1'
     jsonschema.validate(report, json.loads(open(SCHEMA_PATH).read()))

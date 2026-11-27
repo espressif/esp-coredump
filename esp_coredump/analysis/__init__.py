@@ -13,7 +13,7 @@ from .collect import ElfMismatchError, ReportError, build_report
 from .report import NOT_AVAILABLE, REPORT_VERSION, AnalysisReport
 from .summary import summary_text
 
-SCHEMA_PATH = os.path.join(os.path.dirname(__file__), 'schema', 'report-v1.json')
+SCHEMA_PATH = os.path.join(os.path.dirname(__file__), 'report-v1.json')
 
 __all__ = [
     'AnalysisReport',

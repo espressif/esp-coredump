@@ -8,13 +8,14 @@ Rule (RISC-V): the CPU tried to run code at a clearly bad address.
 """
 
 from .. import riscv
-from .base import NEAR_ZERO_LIMIT, Rule, code_section, frame_place, get_fact
+from ..sections import code_section
+from .base import NEAR_ZERO_LIMIT, Rule, frame_place, get_fact
+from .origin import origin_root
 
 
 class InvalidInstructionTargetRule(Rule):
     id = 'invalid-instruction-target.v1'
     architectures = ('riscv',)
-    needs = ('fact:mcause', 'fact:pc (mepc)', 'fact:bad-address (mtval)', 'crashed task frame 1')
 
     def run(self, report):
         if report.crash.kind in ('software_panic', 'interrupt'):
@@ -45,12 +46,16 @@ class InvalidInstructionTargetRule(Rule):
         if place:
             evidence.append(caller.id)
             where = f' The next frame is {place}.'
+        root = origin_root(report)
+        if root is not None:
+            evidence.append(root.id)
+        shows = 'The hardware trace shows' if root is not None else 'The core dump cannot prove'
         if pc.value < NEAR_ZERO_LIMIT:
             # nothing executable is mapped near zero, so the fetch fault settles this one
             return [
                 self.confirmed(
                     f'The CPU tried to run code at 0x{pc.value:08x}, which is near zero, so this code address is not valid.'
-                    f'{where} The core dump does not show where the bad address came from.',
+                    f'{where} {shows} where the bad address came from.',
                     evidence,
                     value='near_zero_target',
                 )
@@ -58,11 +63,11 @@ class InvalidInstructionTargetRule(Rule):
         if report.rom is not None:
             evidence.append('fact:rom-elf')
             what = f'which is in no executable section of the app ELF or of {report.rom.name}.'
-            tail = ' The core dump does not show where the address came from.'
+            tail = f' {shows} where the address came from.'
         else:
             # without the ROM ELF, absence from the app ELF is not absence from memory
             what = 'which is in no executable section of the app ELF.'
-            tail = ' It can still be ROM, which this report does not map. The core dump does not show where the address came from.'
+            tail = f' It can still be ROM, which this report does not map. {shows} where the address came from.'
         return [
             self.confirmed(
                 f'The CPU tried to run code at 0x{pc.value:08x}, {what}{where}{tail}',

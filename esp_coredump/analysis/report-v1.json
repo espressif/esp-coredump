@@ -9,8 +9,104 @@
     "na": {"const": "not_available"},
     "hex": {"type": "string", "pattern": "^0x[0-9a-f]{8}$"},
     "hex_or_na": {"anyOf": [{"$ref": "#/definitions/hex"}, {"$ref": "#/definitions/na"}]},
-    "id": {"type": "string", "pattern": "^(task|frame|area|fact|check|warning):[a-z0-9:.-]+$"},
-    "stack_status": {"enum": ["ok", "sp_outside_bounds", "isr_stack", "damaged", "not_available"]}
+    "id": {"type": "string", "pattern": "^(task|frame|area|fact|check|warning|trace):[a-z0-9:.-]+$"},
+    "stack_status": {"enum": ["ok", "sp_outside_bounds", "isr_stack", "damaged", "not_available"]},
+    "code_place": {
+      "type": "object",
+      "required": ["pc"],
+      "properties": {
+        "pc": {"$ref": "#/definitions/hex"},
+        "function": {"type": "string"},
+        "file": {"type": "string", "not": {"pattern": "^([A-Za-z]:)?[/\\\\]"}},
+        "line": {"type": "integer", "minimum": 0},
+        "data": {"type": "string"}
+      }
+    },
+    "trace_entry": {
+      "type": "object",
+      "description": "One step of the call outline: a call and its return sit at the depth of the caller, every other step at the depth of the code it happens in.",
+      "required": ["id", "kind", "depth", "instructions"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^trace:[0-9]+:h[0-9]+$"},
+        "kind": {"enum": ["start", "call", "return", "tail_call", "interrupt", "ecall", "trap_return", "context_switch", "fault", "gap", "loop"]},
+        "depth": {"type": "integer", "minimum": 0},
+        "instructions": {"type": "integer", "minimum": 0},
+        "site": {"$ref": "#/definitions/code_place"},
+        "dest": {"$ref": "#/definitions/code_place"},
+        "untraced_dest": {"$ref": "#/definitions/code_place", "description": "A call into code outside the traced range: where it goes, from the auipc or lui and jalr of the call."},
+        "cause": {"type": "integer", "minimum": 0},
+        "interrupt": {"const": true, "description": "A fault that is the interrupt that ran the panic handler, not an exception."},
+        "tval": {"$ref": "#/definitions/hex"},
+        "detail": {"type": "string"},
+        "count": {"type": "integer", "minimum": 2},
+        "body": {"type": "array", "items": {"$ref": "#/definitions/trace_entry"}}
+      }
+    },
+    "origin_step": {
+      "type": "object",
+      "description": "Where one register got the value an instruction used, by the instruction the trace shows last writing it.",
+      "required": ["id", "register", "kind"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^trace:[0-9]+:o[0-9]+$"},
+        "register": {"type": "string"},
+        "kind": {"enum": ["set", "copied", "computed", "loaded", "linked", "read", "written", "pointer", "unknown"]},
+        "value": {"$ref": "#/definitions/hex"},
+        "site": {"$ref": "#/definitions/code_place"},
+        "use": {"$ref": "#/definitions/code_place"},
+        "instruction": {"type": "string"},
+        "address": {"$ref": "#/definitions/hex"},
+        "symbol": {"type": "string"},
+        "area_id": {"$ref": "#/definitions/id"},
+        "store": {"$ref": "#/definitions/code_place"},
+        "store_instruction": {"type": "string"},
+        "relation": {"enum": ["callee", "caller"]},
+        "sources": {"type": "array", "items": {"type": "string", "pattern": "^trace:[0-9]+:o[0-9]+$"}},
+        "crossed": {
+          "type": "array",
+          "items": {"enum": ["interrupt", "exception", "syscall", "untraced_call", "trap_entry", "trace_warning", "unchecked_value"]}
+        },
+        "stop": {
+          "enum": ["trace_start", "window", "trace_lost", "untraced", "context_switch", "scheduler", "syscall", "unsupported", "unreadable", "steps"]
+        },
+        "detail": {"type": "string"},
+        "value_symbol": {"type": "string"}
+      }
+    },
+    "trace_frame": {
+      "type": "object",
+      "description": "One frame of the call stack the trace shows at the fault: a call, or an interrupt or ecall, entered and not returned from.",
+      "required": ["id", "kind"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^trace:[0-9]+:s[0-9]+$"},
+        "kind": {"enum": ["call", "interrupt", "ecall"]},
+        "site": {"$ref": "#/definitions/code_place"},
+        "returns_to": {"$ref": "#/definitions/hex"},
+        "cause": {"type": "integer", "minimum": 0},
+        "unsure": {"const": true},
+        "sp": {"$ref": "#/definitions/hex", "description": "sp at the call, which the frame of the callee starts below, worked back from the saved sp through the stack adjustments the trace shows."}
+      }
+    },
+    "trace_branch": {
+      "type": "object",
+      "description": "A conditional branch the function the fault is in ran since it was called, the last time it ran it.",
+      "required": ["site", "taken"],
+      "properties": {
+        "site": {"$ref": "#/definitions/code_place"},
+        "taken": {"type": "boolean"}
+      }
+    },
+    "trace_loop": {
+      "type": "object",
+      "description": "The loop the code ran in, without leaving it, up to the fault: the code from start, where a jump or branch back goes, to end, that jump, and the calls it makes.",
+      "required": ["start", "end", "instructions", "passes", "whole"],
+      "properties": {
+        "start": {"$ref": "#/definitions/code_place"},
+        "end": {"$ref": "#/definitions/code_place"},
+        "instructions": {"type": "integer", "minimum": 1},
+        "passes": {"type": "integer", "minimum": 1, "description": "Jumps back to start."},
+        "whole": {"type": "boolean", "description": "The loop goes back to the oldest instruction of the trace, or the oldest since it last lost trace, so it may have run longer."}
+      }
+    }
   },
   "properties": {
     "report_version": {"type": "string", "pattern": "^1\\.[0-9]+$"},
@@ -169,6 +265,44 @@
           "value": {"type": "string"},
           "summary": {"type": "string"},
           "evidence_ids": {"type": "array", "items": {"$ref": "#/definitions/id"}}
+        }
+      }
+    },
+    "trace": {
+      "type": "object",
+      "description": "The hardware trace the core dump holds. Its status is no_note when the core dump holds none.",
+      "required": ["status", "cores"],
+      "properties": {
+        "status": {"enum": ["no_note", "bad_note", "elf_mismatch", "no_decoder", "failed", "decoded"]},
+        "elf_match": {"enum": ["match", "mismatch", "not_recorded"]},
+        "capture_reason": {"type": "string"},
+        "cores": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "core", "buffer", "state", "flags", "crashed"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^trace:[0-9]+$"},
+              "core": {"type": "integer", "minimum": 0},
+              "buffer": {"type": "boolean"},
+              "state": {"type": "string"},
+              "flags": {"type": "array", "items": {"type": "string"}},
+              "crashed": {"type": "boolean"},
+              "instructions": {"type": "integer", "minimum": 0},
+              "without_loss": {"type": "integer", "minimum": 0},
+              "anchor": {"enum": ["match", "mismatch", "no_fault"]},
+              "mismatches": {"type": "array", "items": {"enum": ["mcause", "mepc", "mtval"]}},
+              "end": {"$ref": "#/definitions/code_place"},
+              "omitted": {"type": "integer", "minimum": 0},
+              "access": {"$ref": "#/definitions/code_place"},
+              "access_instruction": {"type": "string"},
+              "history": {"type": "array", "items": {"$ref": "#/definitions/trace_entry"}},
+              "origin": {"type": "array", "items": {"$ref": "#/definitions/origin_step"}},
+              "stack": {"type": "array", "items": {"$ref": "#/definitions/trace_frame"}},
+              "branches": {"type": "array", "items": {"$ref": "#/definitions/trace_branch"}},
+              "loop": {"$ref": "#/definitions/trace_loop"}
+            }
+          }
         }
       }
     },

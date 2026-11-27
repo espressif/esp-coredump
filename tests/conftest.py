@@ -15,3 +15,12 @@ def set_terminal_properties():
     os.environ['NO_COLOR'] = '1'
     # any FORCE_COLOR, even '0', makes Rich style a piped stdout
     os.environ.pop('FORCE_COLOR', None)
+
+
+@pytest.fixture
+def decoder():
+    """
+    The esp_riscv_trace module, which the trace tests run made-up events through. A test
+    that takes it is skipped without esp-riscv-trace, as on Python older than 3.11.
+    """
+    return pytest.importorskip('esp_riscv_trace')
