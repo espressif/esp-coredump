@@ -20,6 +20,25 @@
 </div>
 <hr>
 
+## v1.19.0 (2026-12-10)
+
+### ✨ New Features
+
+- **analysis**: Use the hardware trace as evidence in crash analysis *(Erhan Kurubas - c6a0e4f)*
+- **analysis**: Identify writes below the saved stack pointer *(Erhan Kurubas - be55a52)*
+- **riscv**: Read the trace note with esp-riscv-trace *(Erhan Kurubas - ffa01f7)*
+- Add crash analysis for RISC-V core dumps *(Erhan Kurubas - b7d842f)*
+
+### 🐛 Bug Fixes
+
+- **analysis**: Move the report schema up into analysis/ *(Erhan Kurubas - 9d3a986)*
+
+### 🔧 Code Refactoring
+
+- **analysis**: Drop the unused needs attribute of the rules *(Erhan Kurubas - ea248d9)*
+- **riscv**: return the exception frame address with its CSRs *(Erhan Kurubas - ab7f517)*
+
+
 ## v1.18.1 (2026-11-02)
 
 ### 🐛 Bug Fixes
